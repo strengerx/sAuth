@@ -1,3 +1,5 @@
+> Historical review of the earlier in-memory implementation. The current architecture and setup are documented in [README.md](README.md).
+
 # Repository Review: sAuth
 
 ## High-level critique

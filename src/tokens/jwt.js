@@ -1,5 +1,5 @@
 import jwt from "jsonwebtoken";
-import { jwtConfig } from "../configs/jwt.config.js";
+import { jwtConfig, jwtPolicy } from "../configs/jwt.config.js";
 import { unauthorized } from "../errors/httpErrors.js"
 
 const getTokenConfig = (type) => {
@@ -14,7 +14,7 @@ const getTokenConfig = (type) => {
 
 export const signToken = ({ payload, type = "access" }) => {
     const config = getTokenConfig(type);
-    return jwt.sign(payload, config.secret, { expiresIn: config.expiresIn, });
+    return jwt.sign({ ...payload, tokenType: type }, config.secret, { ...jwtPolicy, expiresIn: config.expiresIn });
 };
 
 export const generateTokens = (user, refreshState) => {
@@ -43,5 +43,11 @@ export const generateTokens = (user, refreshState) => {
 
 export const verifyToken = ({ token, type = "access" }) => {
     const config = getTokenConfig(type);
-    return jwt.verify(token, config.secret);
+    const decoded = jwt.verify(token, config.secret, {
+        algorithms: [jwtPolicy.algorithm], issuer: jwtPolicy.issuer, audience: jwtPolicy.audience,
+    });
+    if (decoded?.tokenType !== type || !Number.isFinite(decoded.exp)) {
+        throw unauthorized("Invalid authentication token");
+    }
+    return decoded;
 }

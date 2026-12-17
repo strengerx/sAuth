@@ -7,7 +7,7 @@ import { authBruteForceLimiter, authRouteLimiter } from "../middlewares/rateLimi
 const authRouter = Router();
 
 authRouter
-    .post("/authenticate", authBruteForceLimiter, validateBody(authenticateSchema), authenticate)
+    .post("/authenticate", authRouteLimiter, validateBody(authenticateSchema), authBruteForceLimiter, authenticate)
     .post("/register", authRouteLimiter, validateBody(registerSchema), register)
     .post("/refresh", authRouteLimiter, validateBody(refreshSchema), refresh)
     .post("/logout", authRouteLimiter, validateBody(refreshSchema), logout);

@@ -1,72 +1,54 @@
 import { randomUUID } from "node:crypto";
 import { unauthorized } from "../errors/httpErrors.js";
+import { REDIS_KEY_PREFIX, REFRESH_TTL_SECONDS } from "../configs/env.config.js";
+import { withRedis, getRedisReadiness } from "../configs/redis.config.js";
 
-const sessions = new Map();
+const keyFor = (sessionId) => `${REDIS_KEY_PREFIX}:session:${sessionId}`;
 
-export const createSession = (userId) => {
+// Check the currently active token and advance it in one operation across all instances.
+// Reuse revokes the entire session; no subsequent request can recreate this key.
+const ROTATE = `
+local raw = redis.call('GET', KEYS[1])
+if not raw then return 0 end
+local session = cjson.decode(raw)
+if session.userId ~= ARGV[1] or session.tokenId ~= ARGV[2] then
+    redis.call('DEL', KEYS[1])
+    return -1
+end
+session.tokenId = ARGV[3]
+redis.call('SET', KEYS[1], cjson.encode(session), 'EX', ARGV[4])
+return 1
+`;
+
+export const createSession = async (userId) => {
     const sessionId = randomUUID();
-
-    sessions.set(sessionId, {
-        userId: String(userId),
-        currentTokenId: null,
-        revoked: false,
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-    });
-
-    return sessionId;
+    const tokenId = randomUUID();
+    const created = await withRedis(client => client.set(
+        keyFor(sessionId), JSON.stringify({ userId: String(userId), tokenId }),
+        { expiration: { type: "EX", value: REFRESH_TTL_SECONDS }, condition: "NX" },
+    ));
+    if (created !== "OK") throw unauthorized("Unable to create session");
+    return { sessionId, tokenId };
 };
 
-export const rotateSession = ({ sessionId, userId, tokenId }) => {
-    const session = sessions.get(String(sessionId));
-
-    if (!session || session.revoked) {
-        throw unauthorized("Refresh session is invalid or revoked");
-    }
-
-    if (session.userId !== String(userId)) {
-        session.revoked = true;
-        session.updatedAt = new Date().toISOString();
-        throw unauthorized("Refresh session is invalid or revoked");
-    }
-
-    if (session.currentTokenId && session.currentTokenId !== String(tokenId)) {
-        session.revoked = true;
-        session.updatedAt = new Date().toISOString();
-        throw unauthorized("Refresh token reuse detected");
-    }
-
+export const rotateSession = async ({ sessionId, userId, tokenId }) => {
     const nextTokenId = randomUUID();
-    session.currentTokenId = nextTokenId;
-    session.updatedAt = new Date().toISOString();
-
+    const result = await withRedis(client => client.eval(ROTATE, {
+        keys: [keyFor(sessionId)],
+        arguments: [String(userId), String(tokenId), nextTokenId, String(REFRESH_TTL_SECONDS)],
+    }));
+    if (result === -1) throw unauthorized("Refresh token reuse detected");
+    if (result !== 1) throw unauthorized("Refresh session is invalid or revoked");
     return { sessionId: String(sessionId), tokenId: nextTokenId };
 };
 
-export const isSessionActive = (sessionId, userId = null) => {
-    const session = sessions.get(String(sessionId));
-
-    if (!session || session.revoked) {
-        return false;
-    }
-
-    if (userId != null && session.userId !== String(userId)) {
-        return false;
-    }
-
-    return true;
+export const isSessionActive = async (sessionId, userId) => {
+    const raw = await withRedis(client => client.get(keyFor(sessionId)));
+    if (!raw) return false;
+    return JSON.parse(raw).userId === String(userId);
 };
 
-export const revokeSession = (sessionId) => {
-    const session = sessions.get(String(sessionId));
+export const revokeSession = async (sessionId) =>
+    (await withRedis(client => client.del(keyFor(sessionId)))) > 0;
 
-    if (!session) {
-        return false;
-    }
-
-    session.revoked = true;
-    session.updatedAt = new Date().toISOString();
-    return true;
-};
-
-export const isReady = () => true;
+export const isReady = async () => (await getRedisReadiness()).ready;

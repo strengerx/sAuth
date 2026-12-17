@@ -3,7 +3,7 @@ import { verifyToken } from "../tokens/jwt.js";
 import { isSessionActive } from "../services/tokenSession.service.js";
 
 export const authorize = ({ type = "access" } = {}) => {
-    return (req, res, next) => {
+    return async (req, res, next) => {
         const authHeader = req.headers.authorization
         if (!authHeader || !authHeader.startsWith("Bearer ")) {
             return next(unauthorized("Authorization token missing or malformed"));
@@ -17,14 +17,14 @@ export const authorize = ({ type = "access" } = {}) => {
         try {
             const decoded = verifyToken({ token, type });
 
-            if (decoded?.sid && !isSessionActive(decoded.sid, decoded.id)) {
+            if (!decoded?.id || !decoded?.sid || !await isSessionActive(decoded.sid, decoded.id)) {
                 return next(unauthorized("Session has been revoked"));
             }
 
             req.user = decoded;
             return next();
         } catch (error) {
-            return next(unauthorized("Invalid or expired token"));
+            return next(error.statusCode === 503 ? error : unauthorized("Invalid or expired token"));
         }
     };
 };
