@@ -23,3 +23,6 @@ export const validationError = (errors) =>
     new AppError("Validation failed", 400, errors, {
         code: "ERR_VALIDATION",
     });
+
+export const serviceUnavailable = (message = "Authentication service temporarily unavailable") =>
+    new AppError(message, 503, null, { code: "ERR_SERVICE_UNAVAILABLE" });

@@ -138,10 +138,10 @@ export const globalErrorHandler = (error, req, res, next) => {
         logError("request_error", {
             requestId: req.id || null,
             method: req.method,
-            path: req.originalUrl,
+            path: req.path,
             statusCode: normalizedError.statusCode,
             code: normalizedError.code,
-            message: error.message,
+            message: normalizedError.message,
         });
     }
 
@@ -153,7 +153,7 @@ export const globalErrorHandler = (error, req, res, next) => {
         normalizedError.code,
         {
             method: req.method,
-            path: req.originalUrl,
+            path: req.path,
             requestId: req.id || null,
             // ...(isProduction ? {} : { stack: normalizedError.stack })
         }

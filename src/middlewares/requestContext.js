@@ -2,7 +2,9 @@ import { randomUUID } from "node:crypto";
 import { logInfo } from "../utils/logger.js";
 
 export const requestContext = (req, res, next) => {
-    const requestId = req.headers["x-request-id"] || randomUUID();
+    const supplied = req.headers["x-request-id"];
+    const requestId = typeof supplied === "string" && /^[A-Za-z0-9_.:-]{1,128}$/.test(supplied)
+        ? supplied : randomUUID();
     req.id = String(requestId);
     res.setHeader("x-request-id", req.id);
 
@@ -15,7 +17,7 @@ export const requestContext = (req, res, next) => {
         logInfo("http_request", {
             requestId: req.id,
             method: req.method,
-            path: req.originalUrl,
+            path: req.path,
             statusCode: res.statusCode,
             durationMs: Number(durationMs.toFixed(2)),
             ip: req.ip,

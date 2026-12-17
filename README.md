@@ -19,7 +19,7 @@ sAuth is a production-style Node.js authentication API built around **Express, M
 - Liveness and dependency-readiness endpoints
 - Centralized HTTP error handling
 - OpenAPI 3 documentation
-- ESLint, Prettier, and executable regression tests
+- JavaScript syntax checks and executable regression tests
 
 ## Authentication Flow
 
@@ -82,16 +82,16 @@ Atomically compare current token ID
                     Issue new token pair
 ```
 
-The refresh session is the server-side source of truth for refresh-token validity. Redis Lua scripts make rotation and revocation atomic, preventing concurrent refresh requests from both successfully advancing the same session.
+The refresh session is the server-side source of truth for refresh-token validity. Redis Lua scripts make rotation atomic, including revocation on reuse, preventing concurrent refresh requests from both successfully advancing the same session.
 
 ## Security Model
 
 ### Token security
 
-- Access and refresh tokens use separate secrets.
+- Access and refresh tokens use separate secrets and explicit token-type claims.
 - JWT verification pins the expected algorithm (`HS256`), issuer (`sauth`), and audience (`sauth-client`).
 - Refresh tokens contain session/token identifiers that are checked against Redis state.
-- Refresh sessions have a server-side TTL aligned with refresh-token expiration.
+- Refresh sessions have a rolling server-side TTL aligned with each new refresh-token expiration.
 - Logout revokes the associated refresh session.
 
 ### Refresh-token reuse protection
@@ -114,29 +114,29 @@ Requests can carry a bounded, sanitized request ID for correlation. Structured l
 
 ## API
 
-The API is mounted under `/api/v1`.
+Authentication and user endpoints are mounted under `/api/v1`. Health and OpenAPI endpoints remain at the root. The old unversioned `/auth` and `/users` routes are compatibility aliases.
 
 | Method | Path | Authentication | Purpose |
 |---|---|---|---|
 | `GET` | `/health/live` | None | Process liveness |
 | `GET` | `/health/ready` | None | MongoDB and Redis readiness |
 | `GET` | `/openapi.json` | None | OpenAPI contract |
-| `POST` | `/auth/register` | None | Create a user |
-| `POST` | `/auth/authenticate` | None | Authenticate and issue tokens |
-| `POST` | `/auth/refresh` | Refresh token | Rotate refresh token and issue a new pair |
-| `POST` | `/auth/logout` | Refresh token | Revoke the refresh session |
-| `GET` | `/users/me` | Access token | Read the current user |
-| `GET` | `/users/:id` | Access token | Read the current user's requested profile |
+| `POST` | `/api/v1/auth/register` | None | Create a user |
+| `POST` | `/api/v1/auth/authenticate` | None | Authenticate and issue tokens |
+| `POST` | `/api/v1/auth/refresh` | Refresh token | Rotate refresh token and issue a new pair |
+| `POST` | `/api/v1/auth/logout` | Refresh token | Revoke the refresh session |
+| `GET` | `/api/v1/users/me` | Access token | Read the current user |
+| `GET` | `/api/v1/users/:id` | Access token | Read the current user's requested profile |
 
-`/users/:id` is protected by same-user authorization rather than being a general user lookup endpoint.
+`/api/v1/users/:id` is protected by same-user authorization rather than being a general user lookup endpoint.
 
 Successful responses use a consistent `status`, `message`, `data`, and `meta` shape. Errors expose an HTTP status, stable error code, request ID, and safe validation details.
 
 ## OpenAPI
 
-The API contract is defined in `src/docs/openapi.js` and exposed through `/openapi.json`.
+The basic API contract is defined in `src/docs/openapi.js` and exposed through `/openapi.json`.
 
-The current contract covers the primary authentication endpoints. A useful next step is expanding it to fully describe request/response schemas, authentication requirements, cookies/headers, error payloads, and reusable security components.
+The current contract describes primary request bodies, routes, response envelopes and bearer authentication. More detailed success/error payload schemas and examples remain a next step.
 
 ## Project Structure
 
@@ -166,7 +166,7 @@ The repository deliberately separates controllers, services, persistence, token 
 
 ### Requirements
 
-- Node.js 20+
+- Node.js 20.19+ (22 or 24 LTS recommended)
 - MongoDB
 - Redis
 
@@ -184,7 +184,15 @@ cp .env.example .env
 
 On Windows, copy `.env.example` to `.env` using your editor or PowerShell.
 
-Configure MongoDB, Redis, JWT secrets, token/session TTLs, rate limits, and proxy settings according to the environment. Production deployments reject JWT secrets shorter than 32 characters.
+Configure MongoDB, Redis, JWT secrets, token/session TTLs, rate limits, and proxy settings according to the environment. Production deployments reject JWT secrets shorter than 32 characters. Set distinct, cryptographically random secrets; the template values are placeholders. Keep Redis private and configure TLS/authentication in production.
+
+For local development with Docker:
+
+```bash
+docker compose up -d
+```
+
+Alternatively start MongoDB and Redis yourself. Startup requires both dependencies. Redis is authoritative for sessions, so switching from the previous in-memory implementation invalidates previously issued tokens: users must sign in again. Sessions expire after the refresh-token TTL and the TTL is renewed on successful rotation. Use a shared Redis database and key prefix on each application instance. Configure `TRUST_PROXY_HOPS` only for a known, fixed trusted proxy topology (default zero).
 
 **Never commit real secrets.**
 
@@ -204,19 +212,17 @@ npm start
 
 ```bash
 npm test
-npm run lint
-npm run format
-npm run format:check
+npm run check:syntax
 npm run check
 ```
 
-`npm run check` runs linting, formatting validation, and the test suite.
+`npm run check` runs JavaScript syntax checks and the regression suite. Dedicated ESLint/Prettier tooling is not configured.
 
 ## Testing
 
-The regression suite covers configuration validation, JWT policy, protected user routes, health behavior, Redis-backed rate limiting, and refresh-session rotation/reuse protection.
+The regression suite uses a real Redis instance with isolated, randomly prefixed keys. Start one with `docker compose up -d redis` and run `npm test`. To use a different disposable instance, set `TEST_REDIS_URL`. Tests use mocked MongoDB user queries, not a live database. Coverage includes JWT policy, protected routes, dependency readiness, shared rate limiting, atomic concurrent refresh, logout revocation and Redis outage behavior.
 
-Redis and MongoDB integration behavior should also be exercised in CI using disposable service containers or equivalent test infrastructure.
+GitHub Actions runs the syntax checks and regression suite with a disposable Redis service. Live MongoDB integration and load testing remain future work.
 
 ## Deployment Considerations
 
@@ -258,7 +264,8 @@ Refresh rotation is a read-modify-write operation. A Lua script keeps the valida
 - [ ] Add password reset and email verification
 - [ ] Add session listing and per-session revocation
 - [ ] Add MFA/WebAuthn support
-- [ ] Add integration-test services to CI
+- [x] Run Redis regression tests in CI
+- [ ] Add live MongoDB integration tests to CI
 - [ ] Add metrics and distributed tracing
 - [ ] Add dependency and container security scanning
 - [ ] Add load/concurrency tests for refresh rotation

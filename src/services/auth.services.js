@@ -27,12 +27,7 @@ export const authenticate = async ({ email, password }) => {
         throw unauthorized("Invalid credentials!");
     }
 
-    const sessionId = createSession(user._id);
-    const refreshState = rotateSession({
-        sessionId,
-        userId: user._id,
-        tokenId: null,
-    });
+    const refreshState = await createSession(user._id);
     const tokens = generateTokens(user, refreshState);
 
     return { user: { id: user._id, name: user.name, email: user.email }, tokens };
@@ -45,16 +40,16 @@ export const refresh = async ({ refreshToken }) => {
         throw unauthorized("Invalid refresh token");
     }
 
-    const refreshState = rotateSession({
-        sessionId: decoded.sid,
-        userId: decoded.id,
-        tokenId: decoded.jti,
-    });
-
     const user = await userRepo.findById(decoded.id);
     if (!user) {
         throw unauthorized("Invalid refresh token");
     }
+
+    const refreshState = await rotateSession({
+        sessionId: decoded.sid,
+        userId: decoded.id,
+        tokenId: decoded.jti,
+    });
 
     const tokens = generateTokens(
         { _id: user._id, email: user.email },
@@ -74,6 +69,6 @@ export const logout = async ({ refreshToken }) => {
         throw unauthorized("Invalid refresh token");
     }
 
-    revokeSession(decoded.sid);
+    await revokeSession(decoded.sid);
     return { loggedOut: true };
 };
